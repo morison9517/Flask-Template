@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from flask import flash, redirect, render_template, request
 from flask_login import current_user, login_required, login_user, logout_user
 
+from web import loginsession
 from web.auth import auth_bp
 from web.extensions import db
 from web.loginlimit import (
@@ -102,6 +103,7 @@ def register():
         db.session.add(user)
         db.session.commit()
 
+        loginsession.start(user)
         login_user(user)
         flash(f"ようこそ、{user.username} さん!", "success")
         return redirect("/")
@@ -180,8 +182,10 @@ def login():
         #   次に1回打ち間違えただけで締め出される。
         clear_failures(ip)
 
-        # login_user() がブラウザに「あなたは○番の人」というメモを持たせる。
+        # start() で番号札を作り、login_user() がそれをブラウザのメモに書く
+        # (仕組みは loginsession.py)。
         # remember=True でブラウザを閉じてもログイン状態が続く(デモ時に便利)。
+        loginsession.start(user)
         login_user(user, remember=True)
         flash("ログインしました。", "success")
 
@@ -204,6 +208,9 @@ def logout():
     <img src="/auth/logout"> と書かれただけで勝手にログアウトさせられる。
     「状態を変える操作はPOST」が基本ルール。
     """
+    # ★控えを捨ててからメモを消す。逆にすると誰の控えか分からなくなる。
+    #   控えを捨てるので、ログアウト前に写されたメモでも入れなくなる。
+    loginsession.end(current_user)
     logout_user()
     flash("ログアウトしました。", "success")
     return redirect("/")

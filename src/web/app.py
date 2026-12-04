@@ -14,7 +14,7 @@
 from flask import Flask, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from web.config import get_config
+from web.config import DEFAULT_SECRET_KEYS, get_config
 from web.extensions import csrf, db, login_manager
 
 
@@ -26,6 +26,15 @@ def create_app(config_class=None) -> Flask:
 
     # 指定がなければ .env の FLASK_ENV を見て自動で設定を選ぶ。
     app.config.from_object(config_class or get_config())
+
+    # ★本番で割り印が初期値のままなら、起動しない。
+    #   初期値はGitHubで誰でも読めるので、そのまま動かすとログイン状態を偽造される。
+    #   警告だけだとログに流れて見落とすため、止めて気づかせる。
+    if not app.config["DEBUG"] and app.config["SECRET_KEY"] in DEFAULT_SECRET_KEYS:
+        raise RuntimeError(
+            "[起動失敗] 本番なのに SECRET_KEY が初期値のままです。"
+            ".env の SECRET_KEY を長いランダムな文字列に変えてください(docs/DEPLOY.md)"
+        )
 
     # ★JSONで日本語をそのまま読める形で返す設定。
     #   無いと {"title": "\u725b\u4e73"} のような記号の羅列で返る。
@@ -44,9 +53,11 @@ def create_app(config_class=None) -> Flask:
 
     # ★関数の中に書くこと。先頭に書くと models.py が db を探すタイミングと
     #   ぶつかって、お互いを待ち続ける状態になる。
-    # ★import するだけでよい。読み込んだ瞬間にSQLAlchemyが表を覚える。
-    #   使っていないように見えても消さない。
-    from web import models  # noqa: F401
+    # ★import するだけでよい。使っていないように見えても消さない。
+    #   models       … 読み込んだ瞬間にSQLAlchemyが表を覚える。
+    #   loginsession … 「ブラウザのメモから今の人を探す係」が Flask-Login に登録される。
+    #                  消すと誰もログインできない。
+    from web import loginsession, models  # noqa: F401
 
     _register_blueprints(app)
     _register_commands(app)

@@ -21,12 +21,12 @@
 - 構成:`compose.prod.yml` = Nginx(80/443)→ gunicorn(3 workers)→ MySQL 8.4(ポート非公開)
 - 静的ファイルは Nginx が `src/web/static` を直接配信(30日キャッシュ。URLには中身のハッシュが付く)。サーバー上にソースの clone が必要
 - 起動時に `flask init-db`(`db.create_all()`)が走る。マイグレーションは無いので、スキーマ変更は手作業か作り直し
-- `.env`:`FLASK_ENV=production` / `SECRET_KEY` / DBのパスワード / `HTTPS_DOMAIN`
+- `.env`:`SECRET_KEY` / DBのパスワード / `HTTPS_DOMAIN`(`FLASK_ENV=production` は `compose.prod.yml` が固定。`SECRET_KEY` が見本のままなら起動を拒否)
 - HTTPS:certbot(webroot)で証明書を取得 → `.env` に `HTTPS_DOMAIN=ドメイン` → `up -d nginx`。証明書更新は cron で `certbot renew` + `nginx -s reload`
 - 1GB メモリのサーバー向けに MySQL のメモリ設定を絞ってある(`compose.prod.yml` の db の `command:`)
 
 ```bash
-cp .env.example .env    # FLASK_ENV=production, SECRET_KEY, DB_PASSWORD を変更
+cp .env.example .env    # SECRET_KEY, DB_PASSWORD を変更
 docker compose -f compose.prod.yml up -d --build
 docker compose -f compose.prod.yml run --rm certbot certonly --webroot -w /var/www/certbot -d <domain> --email <mail> --agree-tos --no-eff-email
 # .env に HTTPS_DOMAIN=<domain> を追記して
@@ -105,7 +105,6 @@ cp .env.example .env
 | 項目 | 本番で入れる値 |
 | --- | --- |
 | `SECRET_KEY` | **長いランダムな文字列**(下のコマンドで作る) |
-| `FLASK_ENV` | `production` |
 | `DB_PASSWORD` / `DB_ROOT_PASSWORD` | **開発用と違うパスワード** |
 | `FLASK_SECURE_COOKIES` | HTTPS にするまでは `False`、**HTTPS にしたら `True`** |
 
@@ -118,8 +117,10 @@ cp .env.example .env
 python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 ```
 
-> ★`FLASK_ENV=development` のまま本番に出すと、エラーが起きたときに
-> **設定ファイルの中身やDBのパスワードが画面に出ます。** 必ず `production` にしてください。
+> ★`FLASK_ENV` は書き換えなくて大丈夫です。本番用の設定(`compose.prod.yml`)が `production` に固定しています。
+>
+> ★`SECRET_KEY` が見本のままだと、アプリは**起動を拒否します。**
+> 見本の値はGitHubで誰でも読めるので、そのまま動かすとログイン状態を偽造されるためです。
 
 ---
 
@@ -174,6 +175,16 @@ docker compose -f compose.prod.yml up -d --build
 ```
 
 **この2行だけです。** DBの表づくりは起動時に自動で走ります。
+
+> ★**以前の版で本番を動かしていた場合だけ**、上の2行の前に1回だけ次を打ってください。
+> アプリを管理者(root)ではない専用の利用者(番号 10001)で動かすように変えたため、
+> 以前の版が作った保管庫の持ち主を合わせる必要があります。
+>
+> ```bash
+> docker compose -f compose.prod.yml run --rm --no-deps --user root web chown -R 10001:10001 /app/media
+> ```
+>
+> 打ち忘れると利用者のファイルを保存するときに `Permission denied` で失敗します。新しく公開する場合は要りません。
 
 > ★列の型を変えた場合(`String(80)` → `String(200)` など)は、
 > **自動では変わりません。** Flaskの `create_all()` は「無い表を作る」だけで、
@@ -510,14 +521,16 @@ docker compose -f compose.prod.yml run --rm --entrypoint openssl certbot   x509 
 **本番でこれを書くと、箱に焼き込んだものが隠れて起動しません。**
 本番でいちばん多い事故です。
 
+ログに `Permission denied` が出ている場合は、以前の版が作った保管庫の持ち主が合っていません。
+「3. コードを直したとき」の `chown` の1行を打ってから、もう一度起動してください。
+
 ---
 
 ## 8. 本番に出す前のチェックリスト
 
 デプロイの練習のときに、この順で確認してください。
 
-- [ ] `.env` の `FLASK_ENV` が `production`
-- [ ] `.env` の `SECRET_KEY` を見本から変えた
+- [ ] `.env` の `SECRET_KEY` を見本から変えた(★変えないと起動しません)
 - [ ] `.env` の `DB_PASSWORD` を開発用から変えた
 - [ ] `/auth/login` が開ける
 - [ ] **CSSが当たっている**(見た目が崩れていない)

@@ -88,6 +88,10 @@ services:
     environment:
       DB_HOST: db
 
+      # ★本番用の設定はここで固定する(.env より優先される)。
+      #   .env を開発用からコピーしたままでも、エラー画面に中身が出る開発モードにならない。
+      FLASK_ENV: production
+
     # ★起動時に2つのことを順にやる
     #
     #   1. init-db  … models.py の設計図どおりにDBの表を用意する

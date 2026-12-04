@@ -8,6 +8,7 @@
 # =============================================================================
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -29,6 +30,14 @@ def _env_bool(key: str, default: bool = False) -> bool:
     if value is None:
         return default
     return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+# 配っている初期値(.env が無いときの値と、.env.example に書いてある値)。
+# ★GitHub で誰でも読めるので、本番でこのどちらかなら起動しない(app.py)。
+DEFAULT_SECRET_KEYS = (
+    "dev-secret-key-change-me",
+    "please-change-this-to-a-long-random-string",
+)
 
 
 class Config:
@@ -67,6 +76,10 @@ class Config:
 
     # false にすると、ログイン関連の受付を登録しない。
     AUTH_ENABLED = _env_bool("AUTH_ENABLED", True)
+
+    # ブラウザを閉じてもログインが続く期間。過ぎたらログインし直し。
+    # ★ログインの控え(loginsession.py)もこの期間で使えなくなる。
+    REMEMBER_COOKIE_DURATION = timedelta(days=7)
 
     TEMPLATES_AUTO_RELOAD = True
 

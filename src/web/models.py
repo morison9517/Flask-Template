@@ -13,7 +13,7 @@
 from flask_login import UserMixin
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from web.extensions import db, login_manager
+from web.extensions import db
 
 
 class User(UserMixin, db.Model):
@@ -49,6 +49,15 @@ class User(UserMixin, db.Model):
     def check_password(self, password: str) -> bool:
         """入力されたパスワードが正しいか確かめる。"""
         return check_password_hash(self.password_hash, password)
+
+    # ★ログイン中のブラウザに預ける「控えの番号」。DBの列ではない。
+    #   Flask-Login はこの get_id() の値をブラウザのメモに書く。
+    #   普通は id(3番など)を書くが、それだとログアウト後も古いメモで入れてしまう。
+    #   仕組みは loginsession.py。
+    login_token = None
+
+    def get_id(self) -> str | None:
+        return self.login_token
 
     def to_dict(self) -> dict:
         """JavaScriptに渡せる形(JSONにできる辞書)に変換する。
@@ -106,6 +115,38 @@ class LoginAttempt(db.Model):
 
 
 # =============================================================================
+# LoginSession = 「今ログインしているブラウザ」の控え
+#
+#   使い方と理由は loginsession.py。ここは置き場所の形だけ。
+#   クロークの番号札と同じで、ブラウザには札(token)を渡し、控えはこちらに残す。
+#   ログアウトで控えを捨てると、同じ札を持って来ても通らない。
+# =============================================================================
+class LoginSession(db.Model):
+    __tablename__ = "login_sessions"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    # ondelete=CASCADE = ユーザーが消えたら控えも一緒に消す。
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    # 番号札。推測できない長い乱数(64文字)。
+    token = db.Column(db.String(64), unique=True, nullable=False)
+
+    # ログインした時刻。古すぎる控えは使わせない(loginsession.py)。
+    created_at = db.Column(db.DateTime, nullable=False)
+
+    user = db.relationship("User")
+
+    def __repr__(self) -> str:
+        return f"<LoginSession user={self.user_id}>"
+
+
+# =============================================================================
 # ★ここから書きはじめる
 #
 #   class Post(db.Model):
@@ -129,11 +170,3 @@ class LoginAttempt(db.Model):
 #           "User", backref=db.backref("posts", cascade="all, delete")
 #       )
 # =============================================================================
-
-
-# ブラウザには「あなたは3番の人」というメモだけが保存されている。
-# その番号から実際のユーザーを取ってくるのがこの関数。
-# ページを開くたびにFlask-Loginが自動で呼ぶ(自分から呼ぶことはない)。
-@login_manager.user_loader
-def load_user(user_id: str):
-    return db.session.get(User, int(user_id))
