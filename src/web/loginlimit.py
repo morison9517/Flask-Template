@@ -9,8 +9,20 @@
 #
 #   ▼ 決めごと(下の定数で変えられる)
 #
-#     5回続けて失敗すると、そのアクセス元は15分間ログインできない。
-#     1回でも成功すれば帳消し。最後の失敗から15分経つと記録も消える。
+#     15分のうちに5回失敗すると、そのアクセス元は15分間ログインできない。
+#     最後の失敗から15分経つと記録も消える。
+#
+#   ▼ ★成功しても失敗の回数は消さない
+#
+#     消すと、攻撃者は自分で作ったアカウントを用意し、
+#     「他人のパスワードを4回試す → 自分のアカウントで1回成功」を繰り返すだけで、
+#     締め出されずに何回でも試せてしまう。
+#
+#   ▼ ★照合の前に1回分を先に数える(start_attempt)
+#
+#     パスワードの照合には少し時間がかかる。照合の後で数えると、
+#     同時にまとめて送られた分は全部「まだ0回」と判定されて通ってしまう。
+#     先に数えておき、成功したらその1回分だけ返す(cancel_attempt)。
 #
 #   ▼ 記録の置き場所は models.py の LoginAttempt(DBの表)
 #
@@ -28,6 +40,7 @@ import math
 from datetime import datetime, timedelta
 
 from flask import current_app, request
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from web.extensions import db
 from web.models import LoginAttempt
@@ -74,39 +87,96 @@ def lock_remaining(ip: str) -> timedelta | None:
     return remaining
 
 
+def start_attempt(ip: str) -> timedelta | None:
+    """照合の前に1回分を数える。締め出し中なら残り時間を返す(照合してはいけない)。"""
+    remaining = lock_remaining(ip)
+    if remaining is not None:
+        return remaining
+
+    _count_attempt(ip)
+
+    # ★同時にまとめて送られて上限を超えた分は、照合させずにここで締め出す。
+    attempt = _find(ip)
+    if attempt is not None and attempt.count > MAX_ATTEMPTS:
+        return _lock(ip, attempt.count)
+
+    return None
+
+
 def record_failure(ip: str) -> None:
-    """失敗を1回数える。5回目で締め出す。"""
+    """照合に失敗したときに呼ぶ。回数は start_attempt で数え済み。5回目で締め出す。"""
     _sweep_old()
 
     attempt = _find(ip)
-    if attempt is None:
-        attempt = LoginAttempt(ip=ip, count=0)
-        db.session.add(attempt)
+    if attempt is not None and attempt.count >= MAX_ATTEMPTS:
+        _lock(ip, attempt.count)
 
-    attempt.count += 1
-    attempt.last_failure_at = datetime.now()
 
-    if attempt.count >= MAX_ATTEMPTS:
-        # ★秒未満を捨てる。DBの時刻の列は秒までしか持てず、秒未満は
-        #   四捨五入される。切り上がると残り時間が15分を超え、
-        #   画面に「あと約16分」と出る。
-        attempt.locked_until = (datetime.now() + LOCK_DURATION).replace(microsecond=0)
+def cancel_attempt(ip: str) -> None:
+    """ログイン成功時に呼ぶ。start_attempt で数えた1回分だけを返す。
 
-        # ★締め出したことはログに残す。これが無いと「ログインできない」と
-        #   言われたときに、締め出したのか設定が壊れたのか切り分けられない。
-        current_app.logger.warning(
-            "[login] %s を %s 締め出しました(%d回失敗)", ip, LOCK_DURATION, attempt.count
-        )
-
+    ★記録ごと消してはいけない(理由はこのファイルの先頭)。
+    """
+    LoginAttempt.query.filter(
+        LoginAttempt.ip == ip,
+        LoginAttempt.count > 0,
+    ).update({LoginAttempt.count: LoginAttempt.count - 1}, synchronize_session=False)
     db.session.commit()
 
 
-def clear_failures(ip: str) -> None:
-    """失敗の記録を消す。ログイン成功時に呼ぶ。"""
-    attempt = _find(ip)
-    if attempt is not None:
-        db.session.delete(attempt)
+def _count_attempt(ip: str) -> None:
+    """回数を1増やす。記録が無ければ1回目として作る。
+
+    ★「読んで、+1して、書く」をPythonで書かない。count += 1 と書くと、
+      同時に来た2回が両方「今は2回」と読み、両方が3と書いて1回分が消える。
+      LoginAttempt.count + 1 と書けば、足し算をDBがやる。
+    ★MySQLには「無ければ作る、あれば+1」を1つでやる命令もあるが、同じIPで
+      同時に何回も来るとその命令どうしでデッドロックを起こして失敗する。
+      「+1 → 無ければ作る → 作れなければ(先を越されたので)もう一度+1」の順なら起きない。
+    """
+    now = datetime.now()
+
+    for _ in range(3):
+        updated = LoginAttempt.query.filter(LoginAttempt.ip == ip).update(
+            {LoginAttempt.count: LoginAttempt.count + 1, LoginAttempt.last_failure_at: now},
+            synchronize_session=False,
+        )
         db.session.commit()
+        if updated:
+            return
+
+        # prefix_with("IGNORE") = 同じIPの記録が先にできていたら、何もしない(エラーにしない)。
+        inserted = db.session.execute(
+            mysql_insert(LoginAttempt)
+            .prefix_with("IGNORE")
+            .values(ip=ip, count=1, last_failure_at=now)
+        ).rowcount
+        db.session.commit()
+        if inserted:
+            return
+
+
+def _lock(ip: str, count: int) -> timedelta:
+    """締め出す。もう締め出し中なら、その時刻は変えない。"""
+    # ★秒未満を捨てる。DBの時刻の列は秒までしか持てず、秒未満は
+    #   四捨五入される。切り上がると残り時間が15分を超え、
+    #   画面に「あと約16分」と出る。
+    until = (datetime.now() + LOCK_DURATION).replace(microsecond=0)
+
+    locked = LoginAttempt.query.filter(
+        LoginAttempt.ip == ip,
+        LoginAttempt.locked_until.is_(None),
+    ).update({LoginAttempt.locked_until: until}, synchronize_session=False)
+    db.session.commit()
+
+    if locked:
+        # ★締め出したことはログに残す。これが無いと「ログインできない」と
+        #   言われたときに、締め出したのか設定が壊れたのか切り分けられない。
+        current_app.logger.warning(
+            "[login] %s を %s 締め出しました(%d回失敗)", ip, LOCK_DURATION, count
+        )
+
+    return lock_remaining(ip) or LOCK_DURATION
 
 
 def remaining_attempts(ip: str) -> int:

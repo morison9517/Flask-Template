@@ -119,6 +119,16 @@ class ProdConfig(Config):
     #     練習中だけ .env に FLASK_SECURE_COOKIES=False と書いて切る。
     SESSION_COOKIE_SECURE = _env_bool("FLASK_SECURE_COOKIES", True)
 
+    # ▼ ★「ログインしたまま」用のクッキー(remember_token)にも同じ設定が要る
+    #
+    #   Flask-Login はログイン状態をもう1枚のクッキーにも書く。上の SESSION_COOKIE_*
+    #   はこちらに効かず、何も書かないと Secure が付かない。すると HTTPS にした後でも、
+    #   http:// で1回アクセスしただけでこのクッキーが暗号化されずに流れ、
+    #   盗んだ人はそのままログインできてしまう。
+    REMEMBER_COOKIE_SECURE = SESSION_COOKIE_SECURE
+    REMEMBER_COOKIE_HTTPONLY = True
+    REMEMBER_COOKIE_SAMESITE = "Lax"
+
 
 CONFIG_MAP = {
     "development": DevConfig,

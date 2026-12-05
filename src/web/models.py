@@ -97,10 +97,10 @@ class LoginAttempt(db.Model):
     # String(45) … IPv6 のいちばん長い形が45文字。足りないと保存に失敗する。
     ip = db.Column(db.String(45), unique=True, nullable=False)
 
-    # 続けて失敗した回数。1回でも成功したら記録ごと消える。
+    # 失敗した回数(照合中の分も含む)。成功しても消えず、15分で記録ごと消える。
     count = db.Column(db.Integer, nullable=False, default=0)
 
-    # 最後に失敗した時刻。古い記録を捨てる判断に使う。
+    # 最後に試した時刻。古い記録を捨てる判断に使う。
     last_failure_at = db.Column(db.DateTime, nullable=False)
 
     # この時刻まで締め出す。

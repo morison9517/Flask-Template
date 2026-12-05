@@ -20,12 +20,13 @@ from web import loginsession
 from web.auth import auth_bp
 from web.extensions import db
 from web.loginlimit import (
-    clear_failures,
+    cancel_attempt,
     client_ip,
     lock_remaining,
     minutes_to_wait,
     record_failure,
     remaining_attempts,
+    start_attempt,
 )
 from web.models import User
 
@@ -127,9 +128,10 @@ def login():
         #   仕組みは loginlimit.py。パスワードを見る前に止めるのが要点。
         #   ここを照合の後ろに置くと、締め出し中でも1回ずつ試させてしまい、
         #   時間をかければ当てられる状態のままになる。
+        #   start_attempt は止めるかどうかの判断と同時に、この1回を数える。
         ip = client_ip()
 
-        remaining = lock_remaining(ip)
+        remaining = start_attempt(ip)
         if remaining is not None:
             minutes = minutes_to_wait(remaining)
 
@@ -148,7 +150,7 @@ def login():
         #   user が None のとき check_password を呼ぶと落ちるので、
         #   「user が居る かつ パスワードが合う」の順に確認する。
         if user is None or not user.check_password(password):
-            # 失敗を1回数える。5回目でこのアクセス元は15分締め出される。
+            # 失敗を確定させる。5回目でこのアクセス元は15分締め出される。
             record_failure(ip)
 
             message = "ユーザー名またはパスワードが正しくありません。"
@@ -177,10 +179,9 @@ def login():
             flash(message, "error")
             return render_template("login.html", title="ログイン", username=username), status
 
-        # ★成功したら失敗の記録を消す。
-        #   これが無いと、正しく入れた後も前の失敗が残り続け、
-        #   次に1回打ち間違えただけで締め出される。
-        clear_failures(ip)
+        # ★成功したら、start_attempt で数えた今回の1回分だけを返す。
+        #   それまでの失敗は消さない(消すと総当たりの抜け道になる。理由は loginlimit.py)。
+        cancel_attempt(ip)
 
         # start() で番号札を作り、login_user() がそれをブラウザのメモに書く
         # (仕組みは loginsession.py)。
