@@ -51,6 +51,12 @@ def _safe_redirect_target(target: str | None, fallback: str = "/") -> str:
         return fallback
     if not target.startswith("/"):
         return fallback
+
+    # ★バックスラッシュ入りも弾く。ブラウザは \ を / と同じに扱うので、
+    #   "/\evil.com" は上の確認をすり抜けたうえで "//evil.com"(外部サイト)として飛ぶ。
+    #   自サイトのURLに \ が入ることは無いので、含まれていたら丸ごと断る。
+    if "\\" in target:
+        return fallback
     return target
 
 

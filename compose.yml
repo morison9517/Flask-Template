@@ -46,6 +46,10 @@ services:
       # docker compose down してもデータが生き残る。
       - db_data:/var/lib/mysql
 
+      # DBを初めて作るときに1回だけ動くスクリプトの置き場所。
+      # テスト用のDBを作る許可を出している(中身は docker/mysql/init/ を参照)。
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+
     healthcheck:
       # ★これが無いと必ずハマる
       #   MySQLは起動命令から実際に使えるまで10〜30秒かかる。その間に
@@ -63,7 +67,11 @@ services:
   # ===========================================================================
   web:
     # 自分たちのアプリなので、借り物ではなく Dockerfile から作る。
-    build: .
+    build:
+      context: .
+      # ★Dockerfile には「開発用(dev)」と「公開用(prod)」の2つの箱が書いてある。
+      #   指定しないと最後に書いた公開用になり、保存しても自動で反映されなくなる。
+      target: dev
 
     restart: unless-stopped
 

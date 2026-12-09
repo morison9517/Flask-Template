@@ -169,13 +169,16 @@ Flask-Template/
 │   ├── demo/               動作確認用の画面(触らなくてよい)
 │   └── app.py ほか         全体をつなぐ土台
 │
+├── tests/                  テスト(壊していないかを機械に確かめてもらう)
 ├── docs/                   手順書(START / SETUP / Pyhelp / DEPLOY / GLOSSARY)
+├── .github/                GitHub の設定(テストの自動実行・部品の更新の知らせ)
 ├── media/                  利用者が上げたファイルの置き場
 │
 ├── compose.yml             開発用の起動設定
 ├── compose.prod.yml        公開用の起動設定
 ├── Dockerfile              アプリを動かす「箱」の作り方
 ├── docker/nginx/           公開用の入口(Nginx)の設定
+├── docker/mysql/init/      データベースを初めて作るときに1回だけ動く設定
 ├── pyproject.toml          使っている部品の一覧
 ├── uv.lock                 部品の版の記録(全員が同じ版を使うため)
 │
@@ -208,6 +211,7 @@ Flask-Template/
 | データを入れる表を作る | `docker compose exec web flask init-db` |
 | 表を作り直す(★データは消える) | `docker compose exec web flask drop-db` のあと `init-db` |
 | 書き方をチェックする | `docker compose exec web ruff check src/` |
+| 壊していないか確かめる(テスト) | `docker compose exec web python -m unittest` |
 
 詳しい使い方と、困ったときの対処は **[docs/SETUP.md](docs/SETUP.md)** にあります。
 
@@ -226,13 +230,14 @@ Flask-Template/
 | 設定 | `.env` → 環境変数 → `config.py` |
 | 静的ファイル | `url_for('static')` に中身のハッシュを自動付与(キャッシュ破棄)。本番は Nginx が配信 |
 | 本番 | `compose.prod.yml`。HTTPS は `.env` の `HTTPS_DOMAIN` で切替(Let's Encrypt / certbot)。手順は [DEPLOY.md](docs/DEPLOY.md) |
+| テスト | `unittest`(標準ライブラリ)。`tests/`、使い捨てのDB `<DB_NAME>_test` で認証・試行制限・CSRFを通しで確認 |
+| CI | GitHub Actions(`.github/workflows/test.yml`)。push・PRごとに compose の箱で `ruff check` とテスト |
 | 依存の更新 | Dependabot(月1・まとめて1PR) |
 | ポート | アプリ 5000 / MySQL 3307(ホスト側) |
 
 **あえて入れていないもの**(短期・入門向けのため):
 
 - **マイグレーション**:`db.create_all()` のみ。表の形を変えるときは作り直し(データは消える)
-- **テスト・CI**:未同梱
 - **SEO / OGP**:未同梱
 
 コード内のコメントは初心者向けに厚めです。読み飛ばして構いません。

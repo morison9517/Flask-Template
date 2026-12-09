@@ -9,7 +9,9 @@
 <section class="auth-panel">
   <h1>ログイン</h1>
 
-  <form method="post" action="{{ url_for('auth.login') }}" class="stacked-form">
+  {# ★送り先にも ?next= を付けたまま渡す。落とすと、ログイン後に元のページへ戻れずトップに行く。
+     next が無いときは url_for が付けないので、ふだんは /auth/login のまま。 #}
+  <form method="post" action="{{ url_for('auth.login', next=request.args.get('next')) }}" class="stacked-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
 
     <div class="field">
